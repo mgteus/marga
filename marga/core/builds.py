@@ -121,18 +121,37 @@ def _run(ws: Workspace, doc: Document, version: Version, force: bool, job: Build
         _set(job, state="pronto", result=result, finished_at=time.time())
 
 
+def _lost(result: latex.CompileResult | None) -> bool:
+    """A compilação gerou o PDF completo, mas ele não está mais no disco."""
+    return result is not None and bool(result.pdf) and not result.has_pdf
+
+
+def pdf_lost(ws: Workspace, doc_id: str, n: int) -> bool:
+    """O PDF completo da versão saiu de .marga/build depois de compilado (arrastado no Finder para outra pasta do
+    mesmo disco, ou apagado)."""
+    try:
+        return _lost(latex.load_result(ws, doc_id, n))
+    except MargaError:
+        return False
+
+
 def status(ws: Workspace, doc_id: str, n: int) -> BuildStatus | None:
-    """Estado da compilação da versão: da fila deste servidor ou, sem ela, do resultado no disco (None: nunca)."""
+    """Estado da compilação da versão: da fila deste servidor ou, sem ela, do resultado no disco.
+
+    None: nunca compilada, ou compilada com um PDF completo que saiu de .marga/build. Nesse caso, como no
+    ``submit``, a versão volta a contar como não compilada.
+    """
     key = _key(ws, doc_id, n)
     with _lock:
         job = _jobs.get(key)
-        if job is not None:
-            return replace(job)
+        job = replace(job) if job is not None else None
+    if job is not None and not _lost(job.result):
+        return job
     try:
         result = latex.load_result(ws, doc_id, n)
     except MargaError:
         result = None
-    if result is None:
+    if result is None or _lost(result):
         return None
     return BuildStatus(key[0], doc_id, n, "pronto", result=result)
 

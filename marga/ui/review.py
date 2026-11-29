@@ -8,12 +8,13 @@ import html
 import json
 import os
 import re
+import sys
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
 import streamlit as st
 
-from marga.core import actions, builds, latex, office, outline, slidepdf, slides, synctex
+from marga.core import actions, builds, folders, latex, office, outline, slidepdf, slides, synctex
 from marga.core import pdf as pdfmod
 from marga.core.anchors import anchor_from_offsets, anchor_offsets, lines_anchor, make_anchor
 from marga.core.diffing import DiffRow, diff_rows
@@ -292,7 +293,8 @@ def _controls(ws: Workspace, side: str, docs: list[Document], container) -> View
 
 def _compile(ws: Workspace, views: list[View], force: bool) -> None:
     """Põe na fila de compilação (em segundo plano) as versões LaTeX das colunas no modo PDF que ainda não têm
-    PDF; com ▶ Compilar visíveis, todas as versões LaTeX visíveis, de novo. Nada aqui espera a compilação."""
+    PDF, inclusive as que perderam o PDF completo; com ▶ Compilar visíveis, todas as versões LaTeX visíveis, de novo.
+    Nada aqui espera a compilação."""
     queued: list[str] = []
     seen: set[tuple[str, int]] = set()
     for v in views:
@@ -301,8 +303,11 @@ def _compile(ws: Workspace, views: list[View], force: bool) -> None:
         if not force and (v.mode != "PDF" or builds.status(ws, v.doc.id, v.n) is not None):
             continue  # no modo Fonte, já compilada, compilando ou com erro (que só ▶ tenta de novo)
         seen.add((v.doc.id, v.n))
+        lost = not force and builds.pdf_lost(ws, v.doc.id, v.n)
         if builds.submit(ws, v.doc, v.version, force=force) is not None:
             queued.append(f"{v.doc.id} v{v.n}")
+            if lost:
+                st.toast(f"O PDF completo de {v.doc.id} v{v.n} saiu de .marga/build: compilando de novo.", icon="⏳")
     if force and not latex.can_compile():
         st.warning("latexmk não está no PATH; instale o TeX Live para compilar.")
     elif force and queued:
@@ -667,8 +672,11 @@ def _latex_pdf(ws: Workspace, v: View) -> latex.CompileResult | None:
             what = "Na fila para compilar" if job.state == "fila" else "Compilando"
             st.info(f"⏳ {what} a v{v.n}… a prévia sem figuras aparece em alguns segundos.")
             return None
-        st.caption(f"👁️ Prévia sem figuras da v{v.n} · as figuras ficam prontas em instantes, e o PDF completo "
-                   "entra no lugar sozinho")
+        row = st.container(horizontal=True, vertical_alignment="center", gap="small")
+        row.caption(f"👁️ Prévia sem figuras da v{v.n} · as figuras ficam prontas em instantes, e o PDF completo "
+                    "entra no lugar sozinho", width="content")
+        _reveal_button(row, ws, v, None, f"O PDF completo da v{v.n}, com as figuras, ainda está compilando: o botão "
+                                         "funciona assim que ele entrar no lugar da prévia.")
         return preview
     if job is not None and job.state == "erro":
         st.error(f"Não consegui compilar a v{v.n}: {job.error}")
@@ -678,14 +686,38 @@ def _latex_pdf(ws: Workspace, v: View) -> latex.CompileResult | None:
                 else "latexmk não está no PATH; instale o TeX Live para compilar.")
         return None
     result = job.result
-    _compile_status(ws, v, result)
+    preview = None if result.has_pdf else latex.load_preview(ws, v.doc.id, v.n)
+    preview = preview if preview is not None and preview.has_pdf else None
+    _compile_status(ws, v, result, preview is not None)
     if result.has_pdf:
         return result
-    preview = latex.load_preview(ws, v.doc.id, v.n)
-    if preview is not None and preview.has_pdf:
+    if preview is not None:
         st.caption("👁️ Prévia sem figuras: a compilação completa não gerou o PDF.")
-        return preview
-    return None
+    return preview
+
+
+def _reveal_button(container, ws: Workspace, v: View, pdf: str | None, waiting: str = "") -> None:
+    """📂 Mostrar no Finder: o PDF completo da versão, já selecionado (no Linux, a pasta dele). Sem o PDF completo, o
+    botão fica desabilitado, com ``waiting`` na dica; sem gerenciador de arquivos no servidor, ele não aparece."""
+    if not folders.can_reveal():
+        return
+    mac = sys.platform == "darwin"
+    tip = waiting
+    if pdf:
+        where = f"o Finder com o PDF completo da v{v.n} selecionado" if mac else f"a pasta do PDF completo da v{v.n}"
+        keys = "⌘C e ⌘V, ou arraste segurando ⌥" if mac else "Ctrl+C e Ctrl+V, ou arraste segurando Ctrl"
+        tip = (f"Abre {where}: `{os.path.relpath(pdf, ws.root)}`.\n\nPara levar o PDF a outro lugar, **copie** o "
+               f"arquivo ({keys}). Arrastado para outra pasta do mesmo disco, ele sai de `.marga/build`, e o Marga "
+               "tem de compilar esta versão de novo.")
+    container.button("📂 Mostrar no Finder" if mac else "📂 Abrir a pasta do PDF", disabled=not pdf, help=tip,
+                     key=f"reveal_{v.side}_{v.doc.id}_{v.n}", on_click=_reveal_pdf, args=(pdf,))
+
+
+def _reveal_pdf(path: str) -> None:
+    try:
+        folders.reveal(path)
+    except MargaError as exc:
+        state.flash("err", str(exc))
 
 
 def _pdf_panel(ws: Workspace, v: View) -> None:
@@ -1007,13 +1039,22 @@ def _error_to_comment(ws: Workspace, doc_id: str, n: int, file: str, line: int, 
     _follow(doc_id, n, file)
 
 
-def _compile_status(ws: Workspace, v: View, result) -> None:
+def _compile_status(ws: Workspace, v: View, result, preview: bool = False) -> None:
+    """A linha "✅ PDF da vN" (ou os erros), com 📂 Mostrar no Finder, e o log; ``preview``: o painel mostra a prévia."""
     errs, warns = result.errors, result.warnings
+    row = st.container(horizontal=True, vertical_alignment="center", gap="small")
     if result.ok:
         early = f" (prévia em {result.preview_seconds:.1f} s)" if result.preview_seconds is not None else ""
-        st.caption(f"✅ PDF da v{v.n} · {result.engine} · {result.duration:.1f} s{early} · {len(warns)} aviso(s)")
+        row.caption(f"✅ PDF da v{v.n} · {result.engine} · {result.duration:.1f} s{early} · {len(warns)} aviso(s)",
+                    width="content")  # o botão vem ao lado, se couber
     else:
-        st.caption(f"❌ v{v.n} · {len(errs)} erro(s) · {len(warns)} aviso(s)" + ("" if result.has_pdf else " · sem PDF"))
+        row.caption(f"❌ v{v.n} · {len(errs)} erro(s) · {len(warns)} aviso(s)"
+                    + ("" if result.has_pdf else " · sem PDF"), width="content")
+    if result.has_pdf:
+        _reveal_button(row, ws, v, result.pdf)
+    elif preview:  # um PDF que sumiu depois de compilado nem chega aqui: a versão volta para a fila (_compile)
+        _reveal_button(row, ws, v, None, "A compilação completa não gerou o PDF, só a prévia sem figuras: corrija os "
+                                         "erros do log e clique em ▶ Compilar visíveis.")
     if not errs and not warns:
         return
     with st.expander(f"Log da compilação: {len(errs)} erro(s), {len(warns)} aviso(s)", expanded=not result.has_pdf):

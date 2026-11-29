@@ -132,6 +132,7 @@ flowchart LR
    - **Coluna da direita:** desligue o interruptor na barra de cima para revisar um documento só. Ele fica na metade esquerda, do mesmo tamanho de antes, e a seleção e as anotações dele ficam na metade direita, sempre à vista enquanto a página rola. Ao ligar de novo, a direita volta com o mesmo documento, modo e versão (e **🖼️ Abrir lado a lado**, em *Comparar versões*, religa sozinho).
    - **Tamanho do PDF:** ao lado do número da página. **Largura** ocupa a coluna (o padrão); **Página** mostra a página inteira na altura da tela; as porcentagens são do tamanho real e, quando a página passa da coluna, ela ganha rolagem própria. O zoom do navegador não muda o tamanho do PDF, porque ele sempre acompanha a coluna.
    - **§ Seções:** no modo PDF, a lista ao lado do número da página acompanha a página atual e salta para qualquer capítulo ou seção. Digite parte do título para filtrar.
+   - **📂 Mostrar no Finder:** ao lado da linha "✅ PDF da vN", acima do PDF de um documento LaTeX. O botão abre o Finder com o PDF completo da versão já selecionado, que fica numa pasta oculta do workspace (`.marga/build/A/vN/out/main.pdf`). Para levar o PDF a outro lugar, **copie** o arquivo (⌘C e ⌘V, ou arraste segurando ⌥). Se você arrastá-lo para outra pasta do mesmo disco, ele sai de `.marga/build`, e o Marga compila a versão de novo na próxima vez que ela aparecer no modo PDF. Enquanto só existe a prévia sem figuras, o botão fica desabilitado. No Linux, ele abre a pasta do PDF com o `xdg-open`.
    - No texto de um PDF avulso, a mesma lista filtra o trecho mostrado. Acima de 120 páginas, o texto aparece por seção ou em blocos de 20 páginas.
    - No fonte LaTeX, **§ Ir para seção** abre o arquivo na linha do título e leva junto o PDF da outra coluna. No Word e no HTML, a mesma lista vai para cada título; no PowerPoint, **§ Ir para slide** vai para cada slide.
    - As seções vêm do fonte LaTeX (posicionado pelo SyncTeX), dos marcadores do PDF ou, em PDFs sem marcadores, de títulos detectados pela tipografia.
@@ -272,7 +273,7 @@ Status aceitos: `feito`, `parcial`, `nao_feito` e `resposta`.
 ├── rounds/NNN/                  round.json, bundle.{md,json,html} e response.json
 ├── rounds/latest.{md,json}      a rodada mais recente
 ├── AGENT.md                     guia fixo para o agente que aplica as rodadas
-├── build/A/vN/                  saídas do latexmk (out/), cópia da versão (src/), result.json, a prévia sem figuras (previa.pdf), outline.json, compilando.lock (só durante a compilação) e o PDF dos slides (slides-powerpoint.pdf ou slides-libreoffice.pdf)
+├── build/A/vN/                  saídas do latexmk (out/, com o PDF completo, que o 📂 Mostrar no Finder abre), cópia da versão (src/), result.json, a prévia sem figuras (previa.pdf), outline.json, compilando.lock (só durante a compilação) e o PDF dos slides (slides-powerpoint.pdf ou slides-libreoffice.pdf)
 └── cache/                       texto (pdftext/) e seções (outline/) dos PDFs avulsos; perfil do LibreOffice (libreoffice/)
 ```
 
@@ -323,6 +324,6 @@ O design completo está em [`docs/superpowers/specs/2026-11-22-marga-design.md`]
 - O modo **Slides** é aproximado: usa as fontes instaladas no Mac (não as embutidas no `.pptx`), mede entrelinhas um pouco diferente do PowerPoint e não desenha gráficos, SmartArt nem imagens EMF/WMF. Para ver o slide fiel, use o modo **PDF**: pelo PowerPoint (Mac) ele sai idêntico; pelo LibreOffice, fontes e efeitos podem mudar.
 - No modo PDF pelo PowerPoint, a cópia abre no PowerPoint por um instante a cada versão nova, e ele precisa das duas permissões da primeira vez (controle pelo macOS e acesso à pasta de troca).
 - No PDF, a marca de uma imagem (PNG, JPG) cobre a imagem exata. Já a de uma figura vetorial (um PDF incluído com `\includegraphics`) é a caixa do SyncTeX recortada à página, que pode ser maior que a figura.
-- O **📁 Finder** abre o seletor de pastas no computador onde o servidor roda. No Linux, ele precisa do `zenity` ou do `kdialog`.
+- O **📁 Finder** (o seletor de pastas) e o **📂 Mostrar no Finder** abrem no computador onde o servidor roda. No Linux, o primeiro precisa do `zenity` ou do `kdialog`, e o segundo, do `xdg-open`, que abre a pasta do PDF sem selecioná-lo. Sem essas ferramentas, os botões não aparecem.
 - Não há editor de texto no app nem chamada direta a uma API de LLM: o pacote é feito para um agente com acesso à pasta.
 - Testado no macOS. Linux deve funcionar; no Windows, prefira o WSL (o código usa chamadas POSIX, como `os.killpg`).

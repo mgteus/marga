@@ -1,7 +1,7 @@
-"""Escolher a pasta do workspace: o seletor de pastas do sistema (Finder) e os workspaces usados recentemente.
+"""Pastas e o Finder: o seletor de pastas do sistema, mostrar um arquivo no Finder e os workspaces usados recentemente.
 
-O seletor abre no computador onde o servidor do Marga roda; os recentes ficam num arquivo do usuário, fora de
-qualquer workspace (``MARGA_CONFIG_DIR`` muda a pasta, por exemplo nos testes).
+O seletor e o Finder abrem no computador onde o servidor do Marga roda; os recentes ficam num arquivo do usuário,
+fora de qualquer workspace (``MARGA_CONFIG_DIR`` muda a pasta, por exemplo nos testes).
 """
 
 from __future__ import annotations
@@ -10,6 +10,7 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 from .workspace import MARGA_DIR, MargaError, read_json, write_json
@@ -17,6 +18,7 @@ from .workspace import MARGA_DIR, MargaError, read_json, write_json
 PROMPT = "Escolha a pasta do workspace do Marga"
 RECENT_MAX = 8
 PICK_TIMEOUT = 600  # segundos com o seletor aberto
+REVEAL_WAIT = 5  # segundos esperando o open/xdg-open dizer se deu certo
 
 
 def config_dir() -> Path:
@@ -71,6 +73,45 @@ def pick_folder(start: Path | None = None) -> Path | None:
         raise MargaError(f"O seletor de pastas falhou: {result.stderr.strip() or result.returncode}")
     chosen = result.stdout.strip()
     return Path(chosen).expanduser() if chosen else None
+
+
+# ------------------------------------------------------- mostrar no Finder
+def reveal_command(path: Path) -> list[str] | None:
+    """Comando que mostra o arquivo no gerenciador de arquivos desta máquina; ``None`` se não houver nenhum.
+
+    No macOS, o Finder abre a pasta com o arquivo já selecionado (``open -R``). No Linux, o ``xdg-open`` abre a pasta
+    do arquivo, sem selecioná-lo.
+    """
+    if sys.platform == "darwin":
+        return ["open", "-R", str(path)] if shutil.which("open") else None
+    return ["xdg-open", str(path.parent)] if shutil.which("xdg-open") else None
+
+
+def can_reveal() -> bool:
+    return reveal_command(Path.home()) is not None
+
+
+def reveal(path: str | Path) -> None:
+    """Mostra o arquivo no Finder, já selecionado (no Linux, abre a pasta dele). Só abre: nunca grava nada."""
+    path = Path(path).absolute()  # absoluto: nenhum nome vira opção do comando
+    if not path.is_file():
+        raise MargaError(f"O arquivo não existe mais: {path}")
+    cmd = reveal_command(path)
+    if cmd is None:
+        raise MargaError("Não há gerenciador de arquivos nesta máquina para mostrar o arquivo.")
+    try:
+        # Sem capturar a saída: o xdg-open pode passá-la ao gerenciador de arquivos, que continua aberto.
+        proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                start_new_session=True)
+    except OSError as exc:
+        raise MargaError(f"Não consegui abrir o gerenciador de arquivos: {exc}") from exc
+    try:
+        code = proc.wait(timeout=REVEAL_WAIT)
+    except subprocess.TimeoutExpired:  # um xdg-open que espera a janela fechar: ele segue aberto, por conta própria
+        threading.Thread(target=proc.wait, daemon=True).start()
+        return
+    if code != 0:
+        raise MargaError(f"Não consegui mostrar {path.name}: {Path(cmd[0]).name} terminou com o código {code}.")
 
 
 # ------------------------------------------------------------- recentes

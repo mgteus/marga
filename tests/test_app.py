@@ -1,5 +1,6 @@
 """Smoke test do app Streamlit (renderiza todas as abas sem exceções)."""
 
+import sys
 import zipfile
 from dataclasses import replace
 from pathlib import Path
@@ -296,6 +297,64 @@ def test_pdf_panel_waits_then_shows_the_preview_then_the_full_pdf(demo_ws, monke
     assert not at.exception, at.exception
     assert any(c.value.startswith("✅ PDF da v1") and "prévia em" in c.value for c in at.main.caption)
     assert not any("Prévia sem figuras" in c.value for c in at.main.caption)
+
+
+@pytest.mark.skipif(not latex.can_compile(), reason="latexmk ausente")
+def test_pdf_panel_shows_the_full_pdf_in_the_finder(demo_ws, monkeypatch):
+    doc = actions.add_document(demo_ws, "artigo")
+    version = latest_version(demo_ws, doc.id)
+    latex.compile_version(demo_ws, doc, version)  # a prévia e o PDF completo no disco
+    job = {"now": builds.BuildStatus(str(demo_ws.root), doc.id, version.n, "previa")}
+    monkeypatch.setattr(builds, "status", lambda ws, d, n: replace(job["now"]) if d == doc.id else None)
+    monkeypatch.setattr(builds, "submit", _fake_submit([]))
+    shown: list[str] = []
+    reveal = folders.reveal  # o de verdade, com o comando que não abre nada (fixture no_file_manager)
+    monkeypatch.setattr(folders, "reveal", lambda path: shown.append(path) or reveal(path))
+    monkeypatch.setenv("MARGA_WORKSPACE", str(demo_ws.root))
+    at = AppTest.from_file(APP, default_timeout=180)
+    at.session_state["L_doc"], at.session_state[f"L_mode_{doc.id}"] = doc.id, "PDF"
+    at.session_state["show_right"] = False
+    at.run()
+    assert not at.exception, at.exception
+    key = f"reveal_L_{doc.id}_1"
+    assert at.button(key=key).disabled and "ainda está compilando" in at.button(key=key).help  # só a prévia
+
+    job["now"] = replace(job["now"], state="pronto", result=latex.load_result(demo_ws, doc.id, version.n))
+    at.run()
+    button = at.button(key=key)
+    assert not button.disabled
+    assert ".marga/build/A/v1/out/main.pdf" in button.help and "**copie**" in button.help  # e não arraste
+    button.click().run()
+    assert not at.exception, at.exception
+    assert shown == [str(demo_ws.dir / "build" / doc.id / "v1" / "out" / "main.pdf")] and not at.toast
+
+    monkeypatch.setattr(folders, "reveal_command", lambda path: [sys.executable, "-c", "import sys; sys.exit(1)"])
+    at.button(key=key).click().run()
+    assert any("Não consegui mostrar main.pdf" in t.value for t in at.toast)
+    monkeypatch.setattr(folders, "reveal_command", lambda path: None)  # sem gerenciador de arquivos: sem botão
+    at.run()
+    assert not at.exception, at.exception
+    assert key not in [b.key for b in at.button]
+
+
+@pytest.mark.skipif(not latex.can_compile(), reason="latexmk ausente")
+def test_a_pdf_moved_out_of_the_build_folder_compiles_again(demo_ws, monkeypatch):
+    doc = actions.add_document(demo_ws, "artigo")
+    version = latest_version(demo_ws, doc.id)
+    pdf = Path(latex.compile_version(demo_ws, doc, version).pdf)
+    pdf.unlink()  # arrastado no Finder para outra pasta do mesmo disco
+    monkeypatch.setenv("MARGA_WORKSPACE", str(demo_ws.root))
+    at = AppTest.from_file(APP, default_timeout=180)
+    at.session_state["L_doc"], at.session_state[f"L_mode_{doc.id}"] = doc.id, "PDF"
+    at.session_state["show_right"] = False
+    at.run()
+    assert not at.exception, at.exception
+    assert any("saiu de .marga/build" in t.value for t in at.toast)  # o painel avisa e põe a v1 na fila de novo
+    assert builds.wait(demo_ws, doc.id, version.n).result.has_pdf and pdf.exists()
+    at.run()
+    assert not at.exception, at.exception
+    assert not at.button(key=f"reveal_L_{doc.id}_1").disabled
+    assert not any("saiu de .marga/build" in t.value for t in at.toast)  # o aviso não se repete
 
 
 def test_registering_a_version_starts_compiling_it(demo_ws, monkeypatch):

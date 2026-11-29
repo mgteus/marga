@@ -2,6 +2,8 @@
 
 import threading
 import time
+from dataclasses import replace
+from pathlib import Path
 
 import pytest
 
@@ -109,3 +111,25 @@ def test_a_real_compile_in_the_background(demo_ws):
     done = builds.wait(demo_ws, doc.id, version.n)
     assert done.state == "pronto" and done.result.ok and done.preview_at is not None
     assert latex.load_preview(demo_ws, doc.id, version.n).has_pdf
+
+
+def test_a_pdf_moved_out_of_the_build_folder_compiles_again(fake_compile):
+    ws, doc, version, gates, calls = fake_compile
+    gates["previa"].set(), gates["final"].set()
+    builds.submit(ws, doc, version)
+    done = builds.wait(ws, doc.id, version.n)
+    assert not builds.pdf_lost(ws, doc.id, version.n)
+    Path(done.result.pdf).unlink()  # arrastado no Finder para outra pasta do mesmo disco
+    assert builds.pdf_lost(ws, doc.id, version.n)
+    assert builds.status(ws, doc.id, version.n) is None  # volta a contar como não compilada
+    builds.forget()
+    assert builds.status(ws, doc.id, version.n) is None  # também sem a fila deste servidor
+    assert builds.submit(ws, doc, version).state == "fila"  # sem force, como uma versão nunca compilada
+    assert builds.wait(ws, doc.id, version.n).result.has_pdf and not builds.pdf_lost(ws, doc.id, version.n)
+    assert calls == [(doc.id, version.n, False)] * 2
+
+    failed = replace(builds.status(ws, doc.id, version.n).result, ok=False, pdf=None)  # não gerou o PDF
+    write_json(latex.build_dir(ws, doc.id, version.n) / "result.json", failed.to_dict())
+    builds.forget()
+    assert not builds.pdf_lost(ws, doc.id, version.n)  # um erro continua sendo erro: nada recompila sozinho
+    assert builds.status(ws, doc.id, version.n).state == "pronto"

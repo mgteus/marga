@@ -31,6 +31,17 @@ def text_ws(tmp_path) -> Workspace:
 
 
 @pytest.fixture(autouse=True)
+def no_file_manager(monkeypatch):
+    """Nenhum teste abre o Finder (ou o gerenciador de arquivos do Linux) de verdade: o comando vira um Python que não
+    faz nada, em qualquer sistema. O botão de mostrar no Finder aparece, e clicar nele não abre janela nenhuma."""
+    import sys
+
+    from marga.core import folders
+
+    monkeypatch.setattr(folders, "reveal_command", lambda path: [sys.executable, "-c", "pass"])
+
+
+@pytest.fixture(autouse=True)
 def no_powerpoint(monkeypatch):
     """Nenhum teste abre o PowerPoint de verdade (no Mac, ele seria o conversor padrão dos slides)."""
     from marga.core import office
