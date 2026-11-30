@@ -14,7 +14,7 @@ from pathlib import Path
 
 import streamlit as st
 
-from marga.core import actions, builds, folders, latex, office, outline, slidepdf, slides, synctex
+from marga.core import actions, builds, folders, latex, office, outline, pdfwords, slidepdf, slides, synctex
 from marga.core import pdf as pdfmod
 from marga.core.anchors import anchor_from_offsets, anchor_offsets, lines_anchor, make_anchor
 from marga.core.diffing import DiffRow, diff_rows
@@ -51,11 +51,11 @@ from marga.core.versions import (
 from marga.core.workspace import MargaError, Workspace
 from marga.ui import state
 from marga.ui.components import event, pdf_view, slide_view, source_view
-from marga.ui.render import KIND_ICON, short, short_block, suggestion_diff
+from marga.ui.render import KIND_ICON, quote_html, short, short_block, suggestion_diff
 
 SIDES = ("L", "R")
 SOURCE_HEIGHT = 640
-ZOOM = 2.0  # resolução da imagem da página (pixels por ponto); 3.0 quando o tamanho passa de 100%
+ZOOM = 2.0  # resolução da imagem da página (pixels por ponto); 3.0 quando ela passa de 100% ou ocupa a tela toda
 SIZES = {"width": "↔ Largura", "page": "⤢ Página", "75": "75%", "100": "100%", "125": "125%", "150": "150%",
          "200": "200%"}
 BIG_PDF_PAGES = 120  # acima disso, o texto de um PDF avulso aparece por seção ou em blocos de páginas
@@ -99,6 +99,11 @@ def _page_size(path: str, mtime: float, page: int) -> tuple[float, float]:
 @st.cache_data(max_entries=512, show_spinner=False)
 def _page_images(path: str, mtime: float, page: int) -> list[tuple[float, float, float, float]]:
     return pdfmod.image_rects(path, page)
+
+
+@st.cache_data(max_entries=64, show_spinner=False)
+def _page_words(path: str, mtime: float, page: int) -> list[tuple]:
+    return pdfmod.page_words(path, page)
 
 
 @st.cache_data(max_entries=128, show_spinner="Lendo as seções do PDF…")
@@ -186,6 +191,7 @@ def render(ws: Workspace) -> None:
     ss.setdefault("show_diff", True)
     ss.setdefault("show_threads", True)
     ss.setdefault("show_right", True)
+    ss.setdefault("show_side", True)
     bar = st.columns([2.1, 2.2, 2.8, 2.5, 3.8], vertical_alignment="center")
     force = bar[0].button("▶ Compilar visíveis", type="primary", disabled=not latex.can_compile(),
                           help="Compila de novo, em segundo plano, os documentos LaTeX mostrados nas colunas. "
@@ -200,15 +206,21 @@ def render(ws: Workspace) -> None:
                    "arraste = trecho. Slides: selecione o texto ou clique num parágrafo.")
 
     sides = visible_sides()
-    head = st.columns(2, gap="medium")
+    solo = len(sides) == 1
+    head = st.columns(2, gap="medium", vertical_alignment="bottom")
     views = [_controls(ws, side, docs, head[i]) for i, side in enumerate(sides)]
+    if solo:  # com um documento só, a metade direita do topo fica livre: o interruptor das anotações fica nela
+        head[1].toggle("Anotações ao lado", key="show_side",
+                       help="Desligue para o documento ocupar a tela inteira. A lista de anotações some, e o "
+                            "formulário de comentário aparece num cartão no canto enquanto houver um trecho "
+                            "selecionado.")
     _compile(ws, views, force)
 
     owners: dict[str, str] = {}
     for v in views:
         owners.setdefault(v.doc.id, v.side)
-    body = st.columns(2, gap="medium")
-    solo = len(views) == 1
+    wide = full_width()
+    body = [st.container()] if wide else st.columns(2, gap="medium")
     for i, v in enumerate(views):
         with body[i]:
             if v.mode == "PDF":
@@ -217,10 +229,15 @@ def render(ws: Workspace) -> None:
                 _slides_panel(ws, v)
             else:
                 _source_panel(ws, v, ss["show_diff"], ss["show_threads"])
-            if owners[v.doc.id] == v.side and not solo:
-                _selection_panel(ws, v)
-                _annotation_list(ws, v)
-    if solo:  # um documento só: a seleção e as anotações ao lado dele, acompanhando a rolagem (main._CSS)
+            if not solo:
+                _selection_panel(ws, v)  # cada coluna com a sua seleção, mesmo com o mesmo arquivo nas duas
+                if owners[v.doc.id] == v.side:  # a lista de anotações do documento aparece uma vez só
+                    _annotation_list(ws, v)
+    if wide:  # só o documento: a seleção vira um cartão no canto, por cima dele, enquanto existir (main._CSS)
+        if state.get_selection(views[0].side, views[0].doc.id) is not None:
+            with st.container(key="mg_float"):
+                _selection_panel(ws, views[0])
+    elif solo:  # um documento só: a seleção e as anotações ao lado dele, acompanhando a rolagem (main._CSS)
         with body[1].container(key="mg_side"):
             _selection_panel(ws, views[0])
             _annotation_list(ws, views[0])
@@ -253,6 +270,12 @@ def _watch_builds(root: str, watching: tuple) -> None:
 def visible_sides() -> tuple[str, ...]:
     """Colunas mostradas na Revisão: as duas, ou só a esquerda quando a da direita está desligada."""
     return SIDES if st.session_state.get("show_right", True) else SIDES[:1]
+
+
+def full_width() -> bool:
+    """Só o documento na tela: com a coluna da direita e as anotações ao lado desligadas, ele ocupa a largura toda."""
+    ss = st.session_state
+    return not ss.get("show_right", True) and not ss.get("show_side", True)
 
 
 def view_mode(doc: Document) -> str:
@@ -378,7 +401,7 @@ def _source_panel(ws: Workspace, v: View, show_diff: bool, show_threads: bool) -
     if doc.kind == "pdf":
         rows, span = _pdf_range(ws, v, rows)
 
-    sel = state.get_selection(doc.id)
+    sel = state.get_selection(v.side, doc.id)
     sel_payload = None
     if sel and sel[0].file == file and sel[0].version == v.n:
         a = sel[0]
@@ -413,7 +436,7 @@ def _source_panel(ws: Workspace, v: View, show_diff: bool, show_threads: bool) -
         anchor = make_anchor(text, file, v.n, int(ev["sl"]), int(ev["sc"]), int(ev["el"]), int(ev["ec"]))
         anchor.page = page_of_line(ws, doc, v.version, file, anchor.start_line)  # página do PDF ou slide
         if anchor.quote.strip():
-            state.set_selection(doc.id, anchor, v.side)
+            state.set_selection(v.side, doc.id, anchor)
         st.rerun()
     ev = event(res, "focus")
     if ev and state.fresh(ev.get("nonce")):
@@ -561,7 +584,7 @@ def _slide_marks(ws: Workspace, v: View) -> list[dict]:
             kind = ("m" if a.is_mark else ("a" if a.is_open else "c")) + (" mg-focus" if a.id == focus_ann else "")
             out.append({"id": a.id, "kind": kind, "label": a.id, "sl": an.start_line, "sc": an.start_col,
                         "el": an.end_line, "ec": an.end_col})
-    sel = state.get_selection(v.doc.id)
+    sel = state.get_selection(v.side, v.doc.id)
     if sel and sel[0].version == v.n:
         an = sel[0]
         out.append({"id": "", "kind": "sel", "label": "", "sl": an.start_line, "sc": an.start_col,
@@ -623,7 +646,7 @@ def _slides_panel(ws: Workspace, v: View) -> None:
         anchor = make_anchor(ext.text, doc.root, v.n, int(ev["sl"]), int(ev["sc"]), int(ev["el"]), int(ev["ec"]))
         anchor.page = ext.page_of_line(anchor.start_line) or page
         if anchor.quote.strip():
-            state.set_selection(doc.id, anchor, v.side)
+            state.set_selection(v.side, doc.id, anchor)
             state.set_focus(doc.id, anchor.file, anchor.start_line)
             _follow(doc.id, v.n, anchor.file)
         st.rerun()
@@ -774,13 +797,17 @@ def _pdf_panel(ws: Workspace, v: View) -> None:
         "Tamanho", list(SIZES), key=key_size, format_func=SIZES.get, label_visibility="collapsed", width=130,
         help="Tamanho da página. Largura: ocupa a coluna. Página: a página inteira na altura da tela. Porcentagens: "
              "do tamanho real, com rolagem quando a página passa da coluna.")
+    hide = nav.toggle("Minimizar comentários", key=f"{v.side}_hide_anns",
+                      help="Esconde as marcas dos comentários na página, para ler o texto. Continuam aparecendo a "
+                           "seleção atual e o comentário em foco (o do 📍 Ir ou o que você acabou de salvar).")
     page = int(ss[key_page])
     if secs:
         _section_picker(nav, v, secs, found.source_label, key_page, page)
 
     width, height = _page_size(str(pdf_path), mtime, page)
-    rects = _pdf_rects(ws, v, pdf_path, result, page, width, height)
-    sharp = 3.0 if size.isdigit() and int(size) > 100 else ZOOM  # ampliada: imagem com mais pixels
+    rects = _pdf_rects(ws, v, pdf_path, result, page, width, height, hide=hide)
+    big = (size.isdigit() and int(size) > 100) or (size == "width" and full_width())
+    sharp = 3.0 if big else ZOOM  # ampliada ou na tela inteira: imagem com mais pixels
     img_key = f"{pdf_path}:{mtime}:{page}:{sharp}"
     data = {"img": _page_png(str(pdf_path), mtime, page, sharp), "img_key": img_key, "w": width, "h": height,
             "rects": rects, "rev": _rev([rects, img_key]), "size": size}
@@ -866,15 +893,15 @@ def _anchor_boxes(ws: Workspace, v: View, pdf_path: Path, result, anchor: Anchor
         if line_boxes and "\n" not in anchor.quote and anchor.quote.strip():
             top, bottom = min(b[1] for b in line_boxes) - 2, max(b[3] for b in line_boxes) + 2
             hits = [h for h in pdfmod.search_rects(pdf_path, page, anchor.quote) if h[1] >= top and h[3] <= bottom]
+            if len(hits) > 1:  # a frase se repete nas linhas do trecho: fica só a ocorrência dele
+                linked = _link_lines(pdf_path, page, line_boxes, pt.text, anchor.start_line, anchor.end_line, False)
+                hits = pdfwords.only_occurrence(hits, linked.boxes(*anchor_offsets(pt.text, anchor)))
             if hits:
                 return _merge(hits)
         return _merge(line_boxes)
     if result is None or not synctex.available():
         return []
-    src = Path(result.src_dir) / os.path.relpath(anchor.file, v.doc.root)
-    boxes = []
-    for line in range(anchor.start_line, min(anchor.end_line, anchor.start_line + 30) + 1):
-        boxes += [b for b in synctex.forward(pdf_path, src, line, result.src_dir) if b.page == page]
+    boxes = _tex_boxes(v, result, pdf_path, anchor.file, anchor.start_line, anchor.end_line, page)
     if not boxes:
         return []
     region = synctex.fit_images(boxes, _page_images(str(pdf_path), pdf_path.stat().st_mtime, page))
@@ -882,21 +909,46 @@ def _anchor_boxes(ws: Workspace, v: View, pdf_path: Path, result, anchor: Anchor
     if 3 <= len(plain) <= 300:
         top, bottom = min(b[1] for b in region) - 4, max(b[3] for b in region) + 4
         hits = [h for h in pdfmod.search_rects(pdf_path, page, plain) if h[1] >= top and h[3] <= bottom]
+        if len(hits) > 1:  # a frase se repete nas linhas do trecho: fica só a ocorrência dele
+            text = version_text(ws, v.doc, v.version, anchor.file)
+            linked = _link_lines(pdf_path, page, region, text, anchor.start_line, anchor.end_line, True)
+            hits = pdfwords.only_occurrence(hits, linked.boxes(*anchor_offsets(text, anchor)))
         if hits:
             return _merge(hits)
     return _merge(region)
 
 
+def _tex_boxes(v: View, result, pdf_path: Path, file: str, first: int, last: int, page: int) -> list:
+    """Caixas do SyncTeX das linhas ``first``–``last`` do arquivo (até 30) nesta página."""
+    src = Path(result.src_dir) / os.path.relpath(file, v.doc.root)
+    return [box for line in range(first, min(last, first + 30) + 1)
+            for box in synctex.forward(pdf_path, src, line, result.src_dir) if box.page == page]
+
+
+def _link_lines(pdf_path: Path, page: int, rects: list, text: str, first: int, last: int,
+                latex_mode: bool) -> slidepdf.SlideMap:
+    """As palavras da página nas linhas ``first``–``last`` (``rects``) ligadas às do texto delas (``pdfwords``)."""
+    starts = line_starts(text)
+    lo, hi = starts[first - 1], line_end(text, last, starts)
+    return pdfwords.link(_page_words(str(pdf_path), pdf_path.stat().st_mtime, page), rects, text, lo, hi,
+                         latex=latex_mode, by_line=not latex_mode)
+
+
 def _pdf_rects(ws: Workspace, v: View, pdf_path: Path, result, page: int, width: float,
-               height: float) -> list[dict]:
-    """Marcas da página: anotações e seleção, sempre recortadas à página."""
+               height: float, hide: bool = False) -> list[dict]:
+    """Marcas da página: anotações e seleção, sempre recortadas à página.
+
+    Com ``hide`` (Minimizar comentários), das anotações só a que está em foco.
+    """
     focus_ann = st.session_state.get("focus_ann")
     items: list[tuple[str, str, Anchor]] = []
     for a in ws.annotations(v.doc.id):
+        if hide and a.id != focus_ann:
+            continue
         an = a.anchor_at(v.n)
         if an is not None:
             items.append((a.id, "m" if a.is_mark else ("a" if a.is_open else "c"), an))
-    sel = state.get_selection(v.doc.id)
+    sel = state.get_selection(v.side, v.doc.id)
     if sel and sel[0].version == v.n:
         items.append(("", "sel", sel[0]))
     out = []
@@ -945,7 +997,7 @@ def _slide_pdf_pick(ws: Workspace, v: View, pdf_path: Path, page: int, point, re
         anchor = lines_anchor(ext.text, doc.root, v.n, line, line, page)
     else:
         anchor = anchor_from_offsets(ext.text, doc.root, v.n, span[0], span[1], page)
-    state.set_selection(doc.id, anchor, v.side)
+    state.set_selection(v.side, doc.id, anchor)
     state.set_focus(doc.id, anchor.file, anchor.start_line)
     _follow(doc.id, v.n, anchor.file)
     st.rerun()
@@ -965,11 +1017,27 @@ def _slide_phrase(ext, pdf_path: Path, page: int, point, rect) -> tuple[int, int
 
 def _pdf_pick(ws: Workspace, v: View, pdf_path: Path, result, page: int, point, rect) -> None:
     """Clique (point) ou retângulo (rect) no PDF → seleção no fonte."""
-    doc, n = v.doc, v.n
-    anchor: Anchor | None = None
-    if doc.kind == "pptx":
+    if v.doc.kind == "pptx":
         _slide_pdf_pick(ws, v, pdf_path, page, point, rect)
         return
+    try:
+        anchor = _pdf_anchor(ws, v, pdf_path, result, page, point, rect)
+    except MargaError as e:
+        state.flash("warn", str(e))
+        st.rerun()
+    state.set_selection(v.side, v.doc.id, anchor)
+    state.set_focus(v.doc.id, anchor.file, anchor.start_line)
+    _follow(v.doc.id, v.n, anchor.file)
+    st.rerun()
+
+
+def _pdf_anchor(ws: Workspace, v: View, pdf_path: Path, result, page: int, point, rect) -> Anchor:
+    """O trecho do fonte (no PDF avulso, do texto extraído) sob o clique ou o retângulo; ``MargaError`` sem texto ali.
+
+    Um retângulo seleciona a frase que ele cobre. Se ela se repete nas linhas em volta, vale a ocorrência que está
+    sob o retângulo, não a primeira (``pdfwords``).
+    """
+    doc, n = v.doc, v.n
     if doc.kind == "pdf":
         pt = _pdf_text(ws, v)
         text, file, latex_mode = pt.text, doc.root, False
@@ -980,8 +1048,7 @@ def _pdf_pick(ws: Workspace, v: View, pdf_path: Path, result, page: int, point, 
             lines = pt.lines_in_rect(page, rect)
     else:
         if not synctex.available():
-            state.flash("warn", "SyncTeX indisponível: use a seleção no fonte.")
-            st.rerun()
+            raise MargaError("SyncTeX indisponível: use a seleção no fonte.")
         probes = [point] if point else [(rect[0] + 2, rect[1] + 2), (rect[2] - 2, rect[3] - 2),
                                         ((rect[0] + rect[2]) / 2, (rect[1] + rect[3]) / 2)]
         hits = []
@@ -999,8 +1066,7 @@ def _pdf_pick(ws: Workspace, v: View, pdf_path: Path, result, page: int, point, 
         text = version_text(ws, doc, v.version, file) if file else ""
         latex_mode = True
     if not lines:
-        state.flash("warn", "Não encontrei texto do fonte nesse ponto do PDF.")
-        st.rerun()
+        raise MargaError("Não encontrei texto do fonte nesse ponto do PDF.")
 
     first, last = min(lines), max(lines)
     page_attr = page if doc.kind == "pdf" else None
@@ -1008,17 +1074,17 @@ def _pdf_pick(ws: Workspace, v: View, pdf_path: Path, result, page: int, point, 
         phrase = pdfmod.text_in_rect(pdf_path, page, rect)
         if phrase.strip():
             starts = line_starts(text)
-            lo = starts[max(0, first - 2)]
-            hi = line_end(text, min(len(starts), last + 1), starts)
-            found = find_phrase(text, phrase, latex=latex_mode, start=lo, end=hi, max_results=1, min_score=0.55)
+            a, b = max(1, first - 1), min(len(starts), last + 1)  # as linhas tocadas e uma de cada lado
+            lo, hi = starts[a - 1], line_end(text, b, starts)
+            found = find_phrase(text, phrase, latex=latex_mode, start=lo, end=hi, max_results=20, min_score=0.55)
             if found:
-                anchor = anchor_from_offsets(text, file, n, found[0].start, found[0].end, page_attr)
-    if anchor is None:
-        anchor = lines_anchor(text, file, n, first, last, page_attr)
-    state.set_selection(doc.id, anchor, v.side)
-    state.set_focus(doc.id, anchor.file, anchor.start_line)
-    _follow(doc.id, n, anchor.file)
-    st.rerun()
+                match = found[0]
+                if len(found) > 1:  # a frase se repete em volta: vale a ocorrência sob o retângulo
+                    rects = (pt.line_boxes(page, a, b) if doc.kind == "pdf"
+                             else [box.rect for box in _tex_boxes(v, result, pdf_path, file, a, b, page)])
+                    match = pdfwords.closest(found, _link_lines(pdf_path, page, rects, text, a, b, latex_mode), rect)
+                return anchor_from_offsets(text, file, n, match.start, match.end, page_attr)
+    return lines_anchor(text, file, n, first, last, page_attr)
 
 
 def _follow(doc_id: str, n: int, file: str) -> None:
@@ -1029,10 +1095,10 @@ def _follow(doc_id: str, n: int, file: str) -> None:
             state.request(f"{side}_file_{doc_id}_{n}", file)
 
 
-def _error_to_comment(ws: Workspace, doc_id: str, n: int, file: str, line: int, message: str) -> None:
+def _error_to_comment(ws: Workspace, side: str, doc_id: str, n: int, file: str, line: int, message: str) -> None:
     doc = ws.get_doc(doc_id)
     text = version_text(ws, doc, get_version(ws, doc_id, n), file)
-    nonce = state.set_selection(doc_id, lines_anchor(text, file, n, line, line), "L")
+    nonce = state.set_selection(side, doc_id, lines_anchor(text, file, n, line, line))
     state.request(f"ty_{nonce}", "erro_compilacao")
     state.request(f"bd_{nonce}", f"Erro de compilação: {message}. Corrija para o documento compilar.")
     state.set_focus(doc_id, file, line)
@@ -1063,7 +1129,7 @@ def _compile_status(ws: Workspace, v: View, result, preview: bool = False) -> No
             row[0].markdown(f"🔴 `{err.location}` {err.message}")
             if err.file and err.line and err.file in v.version.files and v.n == v.latest.n:
                 row[1].button("→ comentar", key=f"err_{v.side}_{v.doc.id}_{v.n}_{i}", on_click=_error_to_comment,
-                              args=(ws, v.doc.id, v.n, err.file, err.line, err.message))
+                              args=(ws, v.side, v.doc.id, v.n, err.file, err.line, err.message))
         for warn in warns[:40]:
             where = f"linha {warn.line} · " if warn.line else ""
             st.markdown(f"🟡 {where}{warn.message}")
@@ -1075,7 +1141,7 @@ def _compile_status(ws: Workspace, v: View, result, preview: bool = False) -> No
 def _selection_panel(ws: Workspace, v: View) -> None:
     ss = st.session_state
     doc = v.doc
-    sel = state.get_selection(doc.id)
+    sel = state.get_selection(v.side, doc.id)
     if sel is None:
         st.caption(f"💡 Selecione um trecho de {doc.id} (no fonte ou no PDF) para comentar ou marcar.")
         return
@@ -1084,7 +1150,7 @@ def _selection_panel(ws: Workspace, v: View) -> None:
         head = st.columns([9, 1], vertical_alignment="center")
         where = f"`{anchor.file}:{anchor.lines_label}`" + (f" · {doc.page_word} {anchor.page}" if anchor.page else "")
         head[0].markdown(f"**Seleção em {doc.id}** · {where} · v{anchor.version}")
-        head[1].button("✕", key=f"clr_{nonce}", help="Limpar seleção", on_click=state.clear_selection, args=(doc.id,))
+        head[1].button("✕", key=f"clr_{nonce}", help="Limpar seleção", on_click=state.clear_selection, args=(v.side,))
         in_pptx = _pptx_where(ws, doc, anchor)
         if in_pptx:
             st.caption(in_pptx, help="É isso que o agente recebe no pacote: ele edita o próprio .pptx, nessa forma e "
@@ -1114,7 +1180,7 @@ def _selection_panel(ws: Workspace, v: View) -> None:
             except MargaError as exc:
                 st.error(str(exc))
             else:
-                state.clear_selection(doc.id)
+                state.clear_selection(v.side)  # só a desta coluna: a seleção da outra continua
                 ss["focus_ann"] = ann.id
                 state.flash("ok", f"{ann.id} criado em {anchor.location}")
                 st.rerun()
@@ -1247,23 +1313,26 @@ def _annotation_list(ws: Workspace, v: View) -> None:
 
 
 def _annotation_detail(ws: Workspace, a: Annotation, links, by_id: dict[str, Annotation], v: View) -> None:
-    an = a.anchor
-    meta = [f"`{an.location}`", f"v{an.version}", STATUSES[a.status]]
-    if an.page:
-        meta.insert(1, f"{v.doc.page_word} {an.page}")
-    if a.region_state:
-        meta.append(REGION_STATES.get(a.region_state, a.region_state))
+    # O trecho é o da versão em que a anotação foi feita: depois das rodadas, o lugar dele na versão atual pode já
+    # ter outro texto (alterado pelo agente), e o comentário só faz sentido junto do que foi comentado.
+    an, origin = a.anchor, a.origin
+    meta = [f"`{origin.location}`", f"feito na v{origin.version}", STATUSES[a.status]]
+    if origin.page:
+        meta.insert(1, f"{v.doc.page_word} {origin.page}")
     if a.rounds:
         meta.append("rodada " + ", ".join(map(str, a.rounds)))
     st.caption(" · ".join(meta))
+    if an is not origin or a.region_state:
+        now = REGION_STATES.get(a.region_state, a.region_state) if a.region_state else ""
+        st.caption(f"Na v{an.version}: `{an.location}`" + (f" · {now}" if now else ""))
     in_pptx = _pptx_where(ws, v.doc, an)
     if in_pptx:
         st.caption(in_pptx)
-    st.code(short_block(an.quote, 500), language=None, wrap_lines=True)
+    st.html(quote_html(origin))
     if a.body:
         st.markdown(a.body)
     if a.suggestion is not None:
-        st.code(suggestion_diff(an.quote, a.suggestion), language="diff")
+        st.code(suggestion_diff(origin.quote, a.suggestion), language="diff")
     for lk in links:
         if a.id not in (lk.source, lk.target):
             continue
@@ -1313,13 +1382,17 @@ def _annotation_detail(ws: Workspace, a: Annotation, links, by_id: dict[str, Ann
 
 
 # ================================================================ links
+COLUMN = {"L": "à esquerda", "R": "à direita"}
+
+
 def _endpoint(ws: Workspace, key: str) -> str:
+    """Ponta de um link: uma anotação (``ann:c1``) ou a seleção de uma coluna (``sel:L``), que vira uma marca."""
     if key.startswith("ann:"):
         return key[4:]
-    doc_id = key[4:]
-    sel = state.get_selection(doc_id)
-    if sel is None:
-        raise MargaError(f"A seleção em {doc_id} não existe mais.")
+    side = key[4:]
+    doc_id, sel = state.selection_doc(side), state.get_selection(side)
+    if doc_id is None or sel is None:
+        raise MargaError(f"A seleção {COLUMN.get(side, side)} não existe mais.")
     return actions.create_annotation(ws, doc_id, sel[0], MARK_TYPE, "").id
 
 
@@ -1327,12 +1400,13 @@ def _link_form(ws: Workspace, views: list[View]) -> None:
     ss = st.session_state
     st.markdown("##### ↔ Linkar trechos (rastreio entre arquivos)")
     options: dict[str, str] = {}
-    for v in views:
-        sel = state.get_selection(v.doc.id)
-        if sel and f"sel:{v.doc.id}" not in options:
+    for v in views:  # uma seleção por coluna, mesmo quando as duas mostram o mesmo arquivo e a mesma versão
+        sel = state.get_selection(v.side, v.doc.id)
+        if sel:
             anchor = sel[0]
-            options[f"sel:{v.doc.id}"] = (f"✂️ Seleção em {v.doc.id} · {Path(anchor.file).name}:{anchor.lines_label} "
-                                          f"“{short(anchor.quote, 36)}”")
+            where = f" ({COLUMN[v.side]})" if len(views) > 1 else ""
+            options[f"sel:{v.side}"] = (f"✂️ Seleção em {v.doc.id}{where} · {Path(anchor.file).name}:"
+                                        f"{anchor.lines_label} “{short(anchor.quote, 36)}”")
     for a in ws.annotations():
         if a.is_open:
             options[f"ann:{a.id}"] = (f"{'🏷️' if a.is_mark else '💬'} {a.id} · {a.doc} · "
@@ -1341,7 +1415,7 @@ def _link_form(ws: Workspace, views: list[View]) -> None:
         st.caption("Selecione um trecho em cada coluna (ou use anotações existentes) para criar um link de A para B.")
         return
     keys = list(options)
-    left, right = f"sel:{views[0].doc.id}", f"sel:{views[-1].doc.id}"  # com uma coluna só, as duas são a mesma
+    left, right = f"sel:{views[0].side}", f"sel:{views[-1].side}"  # com uma coluna só, as duas são a mesma
     focus = f"ann:{ss.get('focus_ann')}"
 
     def pick(preferred: list[str], avoid: str | None) -> str:

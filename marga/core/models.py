@@ -163,6 +163,12 @@ class Annotation:
     def type_label(self) -> str:
         return ANNOTATION_TYPES.get(self.type, self.type)
 
+    @property
+    def origin(self) -> Anchor:
+        """Âncora na versão em que a anotação foi feita: o trecho que foi comentado. As seguintes vêm da
+        re-ancoragem e podem apontar para um texto já alterado."""
+        return self.anchor_history[0] if self.anchor_history else self.anchor
+
     def anchor_at(self, version: int) -> Anchor | None:
         """Âncora válida numa versão (a atual ou uma do histórico)."""
         if self.anchor.version == version:

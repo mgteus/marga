@@ -13,6 +13,7 @@ from marga.core import actions, builds, export, folders, latex, unrequested
 from marga.core.anchors import anchor_from_offsets, lines_anchor
 from marga.core.versions import latest_version, load_versions, version_text
 from marga.core.workspace import Workspace
+from marga.ui import review
 
 APP = str(Path(__file__).resolve().parents[1] / "marga" / "app.py")
 
@@ -63,6 +64,78 @@ def test_right_column_turns_off_and_comes_back_as_it_was(demo_ws, monkeypatch):
     at.toggle(key="show_right").set_value(True).run()
     assert doc_pickers() == ["L_doc", "R_doc"] and at.selectbox(key="R_doc").value == "A"
     assert at.selectbox(key="L_zoom").value == "page"
+
+
+def test_without_the_side_annotations_the_document_takes_the_whole_width(demo_ws, monkeypatch):
+    parecer = actions.add_document(demo_ws, "parecer.pdf")
+    v = latest_version(demo_ws, parecer.id)
+    text = version_text(demo_ws, parecer, v, parecer.root)
+    actions.create_annotation(demo_ws, parecer.id, anchor_from_offsets(text, parecer.root, v.n, 0, 12, 1),
+                              "corrigir", "teste")
+    sharp = []  # resolução de cada página desenhada
+    page_png = review._page_png
+    monkeypatch.setattr(review, "_page_png", lambda *args: sharp.append(args[3]) or page_png(*args))
+    monkeypatch.setenv("MARGA_WORKSPACE", str(demo_ws.root))
+    at = AppTest.from_file(APP, default_timeout=180)
+    at.session_state["show_right"] = False
+    at.session_state[f"L_mode_{parecer.id}"] = "PDF"
+    at.run()
+    assert not at.exception, at.exception
+
+    def notes_headers():
+        return [m.value for m in at.markdown if m.value.startswith("**Anotações de")]
+
+    assert at.toggle(key="show_side").value and notes_headers() and sharp[-1] == review.ZOOM
+    at.toggle(key="show_side").set_value(False).run()
+    assert not at.exception, at.exception
+    assert notes_headers() == [] and sharp[-1] == 3.0  # a página ocupa a tela toda, com mais pixels
+    assert not any(c.value.startswith("💡 Selecione") for c in at.caption)  # sem seleção, nenhum cartão
+
+    anchor = anchor_from_offsets(text, parecer.root, v.n, 13, 30, 1)
+    at.session_state["selection"] = {"L": {"doc": parecer.id, "anchor": anchor.to_dict(), "nonce": "flut"}}
+    at.run()  # com um trecho selecionado, o formulário aparece no cartão do canto
+    at.text_area(key="bd_flut").input("Conferir a data.")
+    at.button(key="save_flut").click().run()
+    assert not at.exception, at.exception
+    assert sorted(a.body for a in demo_ws.annotations(parecer.id)) == ["Conferir a data.", "teste"]
+    assert at.session_state["selection"] == {} and notes_headers() == []
+
+    at.toggle(key="show_side").set_value(True).run()
+    assert notes_headers() == [f"**Anotações de {parecer.id}** · 2 aberta(s) de 2"]
+    at.toggle(key="show_right").set_value(True).run()
+    assert not at.exception, at.exception
+    assert "show_side" not in [t.key for t in at.toggle]  # com as duas colunas, o interruptor não aparece
+
+
+def test_minimizing_comments_hides_their_marks_on_the_pdf(demo_ws, monkeypatch):
+    parecer = actions.add_document(demo_ws, "parecer.pdf")
+    v = latest_version(demo_ws, parecer.id)
+    text = version_text(demo_ws, parecer, v, parecer.root)
+    c1, c2 = (actions.create_annotation(demo_ws, parecer.id, lines_anchor(text, parecer.root, v.n, line, line, 1),
+                                        "corrigir", body) for line, body in ((2, "título"), (4, "inconsistências")))
+    drawn = []  # os comentários (e a seleção, "") marcados em cada desenho da página
+    pdf_view = review.pdf_view
+    monkeypatch.setattr(review, "pdf_view",
+                        lambda data, **kw: drawn.append({r["id"] for r in data["rects"]}) or pdf_view(data, **kw))
+    monkeypatch.setenv("MARGA_WORKSPACE", str(demo_ws.root))
+    at = AppTest.from_file(APP, default_timeout=180)
+    at.session_state["show_right"] = False
+    at.session_state[f"L_mode_{parecer.id}"] = "PDF"
+    at.run()
+    assert not at.exception, at.exception
+    assert drawn[-1] == {c1.id, c2.id}
+    at.toggle(key="L_hide_anns").set_value(True).run()
+    assert not at.exception, at.exception
+    assert drawn[-1] == set()  # só o texto
+    at.button(key=f"go_L_{c2.id}").click().run()  # 📍 Ir: o comentário em foco aparece, os outros não
+    assert drawn[-1] == {c2.id}
+    anchor = lines_anchor(text, parecer.root, v.n, 7, 7, 1)
+    at.session_state["selection"] = {"L": {"doc": parecer.id, "anchor": anchor.to_dict(), "nonce": "min"}}
+    at.run()  # a seleção também continua marcada
+    assert drawn[-1] == {c2.id, ""}
+    at.toggle(key="L_hide_anns").set_value(False).run()
+    assert not at.exception, at.exception
+    assert drawn[-1] == {c1.id, c2.id, ""}
 
 
 def test_go_to_keeps_two_versions_side_by_side(demo_ws, monkeypatch):
@@ -263,6 +336,29 @@ def test_annotation_list_sorts_by_position_or_by_id(demo_ws, monkeypatch):
     assert listed() == ["c1", "c2", "c3"]
 
 
+def test_annotation_card_shows_the_passage_as_it_was_when_commented(demo_ws, monkeypatch):
+    doc = actions.add_document(demo_ws, "notas.md")
+    v1 = latest_version(demo_ws, doc.id)
+    text = version_text(demo_ws, doc, v1, "notas.md")
+    s = text.index("(120?)")
+    c1 = actions.create_annotation(demo_ws, doc.id, anchor_from_offsets(text, "notas.md", v1.n, s, s + 6),
+                                   "corrigir", "Confirmar o número.")
+    (demo_ws.root / "notas.md").write_text(text.replace("estações (120?).", "estações: são 120, diz a prefeitura."),
+                                           encoding="utf-8")
+    actions.register_version(demo_ws, doc.id)  # o "agente" reescreveu a linha comentada
+    assert demo_ws.get_annotation(c1.id).anchor.quote != "(120?)"  # na v2, o lugar do trecho tem outro texto
+    monkeypatch.setenv("MARGA_WORKSPACE", str(demo_ws.root))
+    at = AppTest.from_file(APP, default_timeout=180)
+    at.session_state["show_right"] = False
+    at.run()
+    assert not at.exception, at.exception
+    [card] = [h.proto.body for h in at.get("html") if 'class="mgq"' in h.proto.body]
+    assert "<mark>(120?)</mark>" in card and "o número de estações " in card  # o trecho da v1, no meio da linha
+    captions = [c.value for c in at.caption]
+    assert any("feito na v1" in c for c in captions)
+    assert any(c.startswith("Na v2: `notas.md:3`") and "trecho alterado" in c for c in captions)
+
+
 def _fake_submit(calls: list):
     def submit(ws, doc, version, force=False):
         calls.append((doc.id, version.n, force))
@@ -395,3 +491,45 @@ def test_opening_a_latex_version_in_pdf_mode_queues_its_compile(demo_ws, monkeyp
     at.run()
     assert not at.exception, at.exception
     assert at.session_state[f"R_mode_{doc.id}"] == "PDF" and calls == [(doc.id, 1, False)]
+
+
+def _same_file_in_both_columns(demo_ws, monkeypatch):
+    """notas.md nas duas colunas, na mesma versão: a linha 3 selecionada à esquerda e a linha 5, à direita."""
+    doc = actions.add_document(demo_ws, "notas.md")
+    version = latest_version(demo_ws, doc.id)
+    text = version_text(demo_ws, doc, version, "notas.md")
+    monkeypatch.setenv("MARGA_WORKSPACE", str(demo_ws.root))
+    at = AppTest.from_file(APP, default_timeout=180)
+    at.session_state["L_doc"], at.session_state["R_doc"] = doc.id, doc.id
+    at.session_state["selection"] = {
+        side: {"doc": doc.id, "anchor": lines_anchor(text, "notas.md", version.n, line, line).to_dict(), "nonce": nonce}
+        for side, line, nonce in (("L", 3, "esq"), ("R", 5, "dir"))}
+    at.run()
+    assert not at.exception, at.exception
+    return doc, at
+
+
+def test_same_file_in_both_columns_comments_each_selection_on_its_own(demo_ws, monkeypatch):
+    doc, at = _same_file_in_both_columns(demo_ws, monkeypatch)
+    at.text_area(key="bd_esq").input("Confirmar o número de estações.")
+    at.button(key="save_esq").click().run()
+    assert not at.exception, at.exception
+    assert set(at.session_state["selection"]) == {"R"}  # salvar à esquerda não apaga a seleção da direita
+    at.text_area(key="bd_dir").input("Conferir o resultado prometido.")
+    at.button(key="save_dir").click().run()
+    assert not at.exception, at.exception
+    comments = sorted((a.anchor.start_line, a.body) for a in demo_ws.annotations(doc.id))
+    assert comments == [(3, "Confirmar o número de estações."), (5, "Conferir o resultado prometido.")]
+
+
+def test_same_file_in_both_columns_links_one_passage_to_the_other(demo_ws, monkeypatch):
+    doc, at = _same_file_in_both_columns(demo_ws, monkeypatch)
+    src, dst = at.selectbox(key="lk_src"), at.selectbox(key="lk_dst")
+    assert (src.value, dst.value) == ("sel:L", "sel:R")
+    assert any("(à esquerda)" in o for o in src.options) and any("(à direita)" in o for o in src.options)
+    at.button(key="lk_go").click().run()
+    assert not at.exception, at.exception
+    [link] = demo_ws.links()
+    marks = {a.id: a for a in demo_ws.annotations(doc.id)}
+    assert (marks[link.source].anchor.start_line, marks[link.target].anchor.start_line) == (3, 5)
+    assert at.session_state["selection"] == {}

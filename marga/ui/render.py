@@ -5,6 +5,7 @@ from __future__ import annotations
 import html
 from pathlib import Path
 
+from marga.core.anchors import CONTEXT_CHARS
 from marga.core.diffing import collapse, diff_rows
 from marga.core.models import Anchor, Annotation, Document, Link
 from marga.core.textmap import line_end, line_starts, to_offset
@@ -23,6 +24,30 @@ def short_block(text: str, limit: int = 600) -> str:
 
 def suggestion_diff(quote: str, suggestion: str) -> str:
     return "\n".join([f"- {line}" for line in quote.split("\n")] + [f"+ {line}" for line in suggestion.split("\n")])
+
+
+_QUOTE_CSS = """<style>
+.mgq{font:12.5px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre-wrap;overflow-wrap:anywhere;background:rgba(128,128,128,.12);border-radius:8px;padding:.55em .8em}
+.mgq-ctx{opacity:.6}
+.mgq mark{background:rgba(210,153,34,.42);color:inherit;border-radius:2px}
+</style>"""
+
+
+def quote_html(anchor: Anchor, limit: int = 500) -> str:
+    """O trecho de uma âncora como estava na versão dela, destacado no meio do resto da linha (o prefixo e o sufixo
+    guardados na âncora, até o começo e o fim da linha). Um trecho curto, como ". P" entre duas frases, só faz sentido
+    com o que há em volta; linhas inteiras aparecem sem destaque."""
+    quote = short_block(anchor.quote, limit)
+    before = anchor.prefix.rsplit("\n", 1)[-1]
+    after = anchor.suffix.split("\n", 1)[0]
+    if not before.strip() and not after.strip():
+        body = html.escape(quote)
+    else:
+        lead = "…" if len(before) == len(anchor.prefix) == CONTEXT_CHARS else ""  # a linha continua antes
+        tail = "…" if len(after) == len(anchor.suffix) == CONTEXT_CHARS else ""
+        body = (f'<span class="mgq-ctx">{lead}{html.escape(before)}</span><mark>{html.escape(quote) or "⁁"}</mark>'
+                f'<span class="mgq-ctx">{html.escape(after)}{tail}</span>')
+    return f'{_QUOTE_CSS}<div class="mgq">{body}</div>'
 
 
 def anchored_lines(text: str | None, start: int, end: int, limit: int = 14) -> str:

@@ -211,6 +211,18 @@ def normalize_query(phrase: str) -> str:
     return text.strip()
 
 
+_TOKEN = re.compile(r"\S+")
+
+
+def words(src: str, *, latex: bool = False, start: int = 0, end: int | None = None) -> list[tuple[int, int, str]]:
+    """Palavras de ``src[start:end]`` como a busca as compara (sem caixa, acentos e aspas; com ``latex``, sem a
+    marcação), cada uma com (início, fim) no texto original."""
+    nt = _normalized(src, latex)
+    lo = bisect.bisect_left(nt.index, start)
+    hi = len(nt.text) if end is None else bisect.bisect_left(nt.index, end)
+    return [(nt.index[m.start()], nt.index[m.end() - 1] + 1, m.group()) for m in _TOKEN.finditer(nt.text, lo, hi)]
+
+
 # ----------------------------------------------------------------- busca
 
 

@@ -15,6 +15,15 @@ _CSS = """<style>
 [data-testid="stColumn"]:has(.st-key-mg_side) {
   position: sticky; top: 4rem; align-self: flex-start; max-height: calc(100vh - 5rem); overflow-y: auto;
 }
+/* Revisão só com o documento (Anotações ao lado desligado): a seleção vira um cartão no canto inferior direito,
+   por cima do documento, sem tirar largura dele. */
+.st-key-mg_float {
+  position: fixed; right: 1.5rem; bottom: 1.5rem; z-index: 1000; width: min(30rem, calc(100vw - 3rem));
+  max-height: calc(100vh - 6rem); overflow-y: auto; border-radius: 0.5rem; box-shadow: 0 0.5rem 2rem rgba(0, 0, 0, 0.35);
+}
+/* O cartão precisa do fundo do tema, que só o stApp tem (o Streamlit não o expõe em CSS): as camadas entre os dois
+   herdam a cor, a mesma que já aparece atrás delas, e o cartão fica opaco no tema claro e no escuro. */
+[data-testid="stApp"] *:has(.st-key-mg_float), .st-key-mg_float {background-color: inherit;}
 /* A dica "⌘+Enter to apply" do Streamlit vai para uma faixa logo abaixo da caixa de texto, e não para cima do
    texto. A faixa fica sempre reservada: nada pula quando a dica aparece. */
 [data-testid="stTextArea"] {padding-bottom: 1.25rem;}

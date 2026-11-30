@@ -14,6 +14,7 @@ from __future__ import annotations
 import difflib
 import re
 import unicodedata
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -85,9 +86,12 @@ def _split(words: list[tuple], i1: int, pdf: list[str], tokens: list[tuple], j1:
     return out
 
 
-def align(words: list[tuple], tokens: list[tuple[int, int, str]]) -> list[Piece]:
-    """Liga as palavras do PDF às do texto pelo alinhamento das duas sequências, na ordem em que vêm."""
-    pdf = [_norm(w[4]) for w in words]
+def align(words: list[tuple], tokens: list[tuple[int, int, str]], norm: Callable[[str], str] = _norm) -> list[Piece]:
+    """Liga as palavras do PDF às do texto pelo alinhamento das duas sequências, na ordem em que vêm.
+
+    ``norm`` deixa cada palavra do PDF comparável às do texto, que já vêm normalizadas em ``tokens``.
+    """
+    pdf = [norm(w[4]) for w in words]
     text = [t[2] for t in tokens]
     out: list[Piece] = []
 

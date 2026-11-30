@@ -61,6 +61,12 @@ def _words(path: str | Path, page: int) -> list[tuple]:
         return doc[page - 1].get_text("words", sort=True)
 
 
+def page_words(path: str | Path, page: int) -> list[tuple]:
+    """Palavras da página na ordem do arquivo (no LaTeX, a da composição), com o bloco e a linha de cada uma."""
+    with _open(path) as doc:
+        return [tuple(w) for w in doc[page - 1].get_text("words", sort=False)]
+
+
 def text_in_rect(path: str | Path, page: int, rect: tuple[float, float, float, float]) -> str:
     x0, y0, x1, y1 = rect
     words = [w for w in _words(path, page)

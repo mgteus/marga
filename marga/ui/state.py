@@ -1,4 +1,4 @@
-"""Estado da sessão: seleções por documento, foco, mensagens e mudanças de widgets adiadas."""
+"""Estado da sessão: seleções por coluna, foco, mensagens e mudanças de widgets adiadas."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ SIDES = ("L", "R")
 
 def init() -> None:
     ss = st.session_state
-    ss.setdefault("sel", {})  # doc_id -> {"anchor": dict, "side": "L"|"R", "nonce": str}
+    ss.setdefault("selection", {})  # coluna ("L"|"R") -> {"doc": doc_id, "anchor": dict, "nonce": str}
     ss.setdefault("focus", None)  # {"doc", "file", "line", "nonce"}
     ss.setdefault("focus_ann", None)
     ss.setdefault("flash", [])
@@ -41,7 +41,7 @@ def apply_pending() -> None:
 
 # Widgets cujo valor deve sobreviver à troca de aba (o Streamlit apaga o estado de widgets não desenhados).
 _KEEP = re.compile(
-    r"^(?:[LR]_doc|[LR]_(?:mode|ver)_[^_]+|[LR]_(?:file|page|rng)_[^_]+_\d+|show_diff|show_threads|show_right|[LR]_zoom|(?:flt|ord)_[LR]_[^_]+"
+    r"^(?:[LR]_doc|[LR]_(?:mode|ver)_[^_]+|[LR]_(?:file|page|rng)_[^_]+_\d+|show_diff|show_threads|show_right|show_side|[LR]_(?:zoom|hide_anns)|(?:flt|ord)_[LR]_[^_]+"
     r"|cmp_doc|cmp_(?:from|to)_[^_]+|lk_(?:src|dst|rel|note)|instr|incl_src)$"
 )
 
@@ -74,25 +74,32 @@ def fresh(nonce: str | None) -> bool:
 
 
 # --------------------------------------------------------------- seleção
-def set_selection(doc_id: str, anchor: Anchor, side: str) -> str:
+def set_selection(side: str, doc_id: str, anchor: Anchor) -> str:
+    """Guarda a seleção da coluna. Cada coluna tem a sua, mesmo com o mesmo arquivo e a mesma versão nas duas: dá
+    para comentar dois trechos ao mesmo tempo e ligar um ao outro. A da esquerda vira a origem do link; a da
+    direita, o destino."""
     nonce = new_nonce()
-    st.session_state["sel"][doc_id] = {"anchor": anchor.to_dict(), "side": side, "nonce": nonce}
-    if side == "L":
-        request("lk_src", f"sel:{doc_id}")
-    elif side == "R":
-        request("lk_dst", f"sel:{doc_id}")
+    st.session_state["selection"][side] = {"doc": doc_id, "anchor": anchor.to_dict(), "nonce": nonce}
+    request("lk_src" if side == "L" else "lk_dst", f"sel:{side}")
     return nonce
 
 
-def get_selection(doc_id: str) -> tuple[Anchor, str] | None:
-    item = st.session_state["sel"].get(doc_id)
-    if not item:
+def get_selection(side: str, doc_id: str | None = None) -> tuple[Anchor, str] | None:
+    """(âncora, nonce) da seleção da coluna; com ``doc_id``, só se ela for desse documento."""
+    item = st.session_state["selection"].get(side)
+    if not item or (doc_id is not None and item["doc"] != doc_id):
         return None
     return Anchor.from_dict(item["anchor"]), item["nonce"]
 
 
-def clear_selection(doc_id: str) -> None:
-    st.session_state["sel"].pop(doc_id, None)
+def selection_doc(side: str) -> str | None:
+    """Documento da seleção da coluna, ou ``None``."""
+    item = st.session_state["selection"].get(side)
+    return item["doc"] if item else None
+
+
+def clear_selection(side: str) -> None:
+    st.session_state["selection"].pop(side, None)
 
 
 # ------------------------------------------------------------------ foco
