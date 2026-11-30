@@ -41,7 +41,7 @@ def test_export_round_writes_bundle(text_ws):
     assert (text_ws.dir / "rounds" / "latest.md").exists() and (text_ws.dir / "AGENT.md").exists()
 
 
-def test_bundle_and_prompt_say_where_to_edit(text_ws):
+def test_bundle_and_prompt_say_where_to_edit_and_what_to_read(text_ws):
     _setup(text_ws)
     info = export.export_round(text_ws)
     rdir = export.round_dir(text_ws, info.n)
@@ -50,10 +50,17 @@ def test_bundle_and_prompt_say_where_to_edit(text_ws):
     md = (rdir / "bundle.md").read_text(encoding="utf-8")
     assert md.index("## Onde editar") < md.index("## Como agir")
     assert f"`{text_ws.root / 'doc'}/`" in md and f"`{text_ws.root / 'outro.md'}`" in md and "Não gere `.zip`" in md
-    assert "Onde editar" in (rdir / "bundle.html").read_text(encoding="utf-8")
+    # o limite é sobre o que se edita: um pedido que cita outra parte (a seção anterior) manda ler fora da seleção
+    read = next(rule for rule in bundle["rules"] if rule.startswith("Leia o que precisar"))
+    assert "vale para o que você edita, não para o que você lê" in read and "a seção anterior" in read
+    assert md.index("Mude só o necessário") < md.index(read) < md.index("## Documentos")
+    html = (rdir / "bundle.html").read_text(encoding="utf-8")
+    assert "Onde editar" in html and "Leia o que precisar" in html
     prompt = export.agent_prompt(text_ws, info)
     assert f"- A · doc: {text_ws.root / 'doc'}" in prompt and "não gere .zip" in prompt
-    assert "Onde editar" in (text_ws.dir / "AGENT.md").read_text(encoding="utf-8")
+    guide = (text_ws.dir / "AGENT.md").read_text(encoding="utf-8")
+    assert "Onde editar" in guide and "Esse limite vale para o que você edita" in guide
+    assert "consulte-a no disco antes de editar" in guide
 
 
 def test_export_is_blocked_when_disk_changed(text_ws):

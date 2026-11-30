@@ -37,6 +37,11 @@ RULES = [
     "Mude só o necessário para atender cada comentário: não reformate, não reordene e não reescreva o resto. O "
     "Marga compara a versão nova com a anterior e aponta ao usuário toda alteração fora das linhas dos comentários "
     "e dos trechos ligados por links.",
+    "Leia o que precisar: cada comentário mostra o trecho com duas linhas em volta, mas o limite de mudar só o "
+    "necessário vale para o que você edita, não para o que você lê. Quando um pedido citar outra parte dos "
+    "documentos (a seção anterior, uma tabela, outro arquivo), consulte-a antes de editar: no disco ou, se o pacote "
+    "trouxer o conteúdo completo dos arquivos, nele mesmo. Se não tiver acesso a ela, diga isso na nota em vez de "
+    "supor o conteúdo.",
     "Os números de linha valem para a versão indicada, que é exatamente o que está no disco agora. Se as "
     "linhas mudarem enquanto você edita, localize o trecho pela citação exata.",
     "Tipos: corrigir, reescrever, remover e inserir pedem edição; pergunta pede uma resposta na nota, sem "
@@ -97,7 +102,9 @@ A rodada mais recente também está em `.marga/rounds/latest.md` e `.marga/round
 Fluxo: leia o pacote, edite os arquivos direto no disco e escreva o `response.json`. O Marga detecta a
 mudança no disco, registra a nova versão, re-ancora os comentários e compara com a versão anterior. Toda
 alteração fora das linhas dos comentários (e dos trechos ligados por links) aparece para o usuário como uma
-alteração sem pedido: mude só o que os comentários pedem.
+alteração sem pedido: mude só o que os comentários pedem. Esse limite vale para o que você edita, não para
+o que você lê: se um pedido citar outra parte dos documentos (a seção anterior, uma tabela, outro arquivo),
+consulte-a no disco antes de editar.
 
 Onde editar: nos caminhos da seção *Onde editar* do pacote, dentro deste workspace. Projetos importados de um
 `.zip` (do Overleaf, por exemplo) viram uma cópia em `uploads/<nome>/`, e é essa cópia que se edita. Não gere
