@@ -1,7 +1,7 @@
 import pytest
 
 from marga.core import actions
-from marga.core.anchors import lines_anchor, make_anchor, reanchor
+from marga.core.anchors import anchor_from_offsets, lines_anchor, make_anchor, reanchor
 from marga.core.versions import doc_status, latest_version, version_text
 from marga.core.workspace import MargaError
 
@@ -45,6 +45,35 @@ def test_reanchor_states():
 
     orphan = reanchor(anchor, old, {"g.tex": "nada aqui\n"}, 2)
     assert orphan.state == "orfao" and orphan.anchor.version == 1
+
+
+def test_short_quote_stays_in_its_paragraph_instead_of_jumping_to_a_lookalike():
+    """O caso real: ". P" entre duas frases, com o pedido de juntá-las. O agente junta, e o único ". P" que sobra
+    está noutro parágrafo, sem nada em comum em volta: o comentário fica no parágrafo dele, como alterado."""
+    p1 = "O modelo aprende por aprendizado supervisionado. Para cada exemplo, a perda é calculada."
+    fill = "\n".join(f"Linha de enchimento {i} sem nada demais." for i in range(10))
+    p3 = "A atenção com h cabeças opera em subespaços. Para uma representação de dimensão d, as cabeças somam."
+    old = {"t.tex": f"{p1}\n{fill}\n{p3}\n"}
+    s = old["t.tex"].index(". P")
+    anchor = anchor_from_offsets(old["t.tex"], "t.tex", 1, s, s + 3)
+    joined = {"t.tex": old["t.tex"].replace("supervisionado. Para cada", "supervisionado, ou seja, para cada")}
+    res = reanchor(anchor, old, joined, 2)
+    assert res.state == "alterado" and res.anchor.start_line == 1
+
+    # Um trecho longo que vai para outro lugar do arquivo continua sendo achado, como movido.
+    sentence = " Os dados mostram um aumento de 35% nas viagens curtas."
+    old = {"t.tex": f"{p1}{sentence}\n{fill}\n{p3}\n"}
+    s = old["t.tex"].index(sentence)
+    long_anchor = anchor_from_offsets(old["t.tex"], "t.tex", 1, s, s + len(sentence))
+    moved = reanchor(long_anchor, old, {"t.tex": f"{p1}\n{fill}\n{p3}{sentence}\n"}, 2)
+    assert moved.state == "movido" and moved.anchor.start_line == 12 and moved.anchor.quote == sentence
+
+    # Curto, mas com o parágrafo inteiro levado junto: o que há em volta confirma que é o mesmo trecho.
+    old = {"t.tex": f"{p1}\n{fill}\n{p3}\n"}
+    s = old["t.tex"].index(". P")
+    together = reanchor(anchor_from_offsets(old["t.tex"], "t.tex", 1, s, s + 3), old,
+                        {"t.tex": f"{fill}\n{p3}\n\n{p1}\n"}, 2)
+    assert together.state == "movido" and together.anchor.start_line == 13
 
 
 def test_comment_is_reanchored_when_new_version_is_registered(text_ws):

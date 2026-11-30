@@ -10,6 +10,10 @@ from .models import Anchor
 from .textmap import find_phrase, line_end, line_starts, to_linecol, to_offset
 
 CONTEXT_CHARS = 64
+# Uma citação achada longe do lugar antigo só é o mesmo trecho se for longa o bastante para não se repetir por
+# acaso ou se o que há em volta também bater (de 0 a 2: prefixo + sufixo). Textos diferentes somam uns 0,6 a 0,8.
+MOVED_MIN_QUOTE = 40
+MOVED_MIN_CONTEXT = 1.2
 
 
 def anchor_from_offsets(text: str, file: str, version: int, start: int, end: int, page: int | None = None) -> Anchor:
@@ -71,6 +75,12 @@ def _context_score(text: str, pos: int, anchor: Anchor) -> float:
     if anchor.suffix:
         score += SequenceMatcher(None, after, anchor.suffix, autojunk=False).ratio()
     return score
+
+
+def _same_passage(text: str, pos: int, anchor: Anchor) -> bool:
+    """A citação achada fora do lugar antigo é o trecho comentado? Uma curta, como ". P" entre duas frases, existe
+    em quase todo parágrafo: sem o contexto parecido, ela é outro trecho, e o comentário fica onde estava."""
+    return len(anchor.quote.strip()) >= MOVED_MIN_QUOTE or _context_score(text, pos, anchor) >= MOVED_MIN_CONTEXT
 
 
 def locate_quote(text: str, anchor: Anchor, hint: int | None = None,
@@ -165,10 +175,10 @@ def reanchor(anchor: Anchor, old_texts: dict[str, str], new_texts: dict[str, str
     if has_quote:
         near = (starts[max(0, first - 4)], line_end(new, min(total, last + 3), starts))
         pos = locate_quote(new, anchor, hint=hint, window=near)
-        if pos is not None:
+        if pos is not None and (same or _same_passage(new, pos, anchor)):  # linha intacta: o trecho está nela
             return at(new, anchor.file, pos, "inalterado")
         pos = locate_quote(new, anchor, hint=hint)
-        if pos is not None:
+        if pos is not None and _same_passage(new, pos, anchor):
             return at(new, anchor.file, pos, "movido")
     elif same:
         end_line, end_same = _map_line(ops, anchor.end_line)
