@@ -11,7 +11,7 @@ O agente edita os arquivos; o Marga registra a nova versão, reposiciona os come
 [![Streamlit](https://img.shields.io/badge/streamlit-1.67-FF4B4B?logo=streamlit&logoColor=white)](https://streamlit.io)
 [![uv](https://img.shields.io/badge/depend%C3%AAncias-uv-DE5FE9)](https://docs.astral.sh/uv/)
 [![TeX Live](https://img.shields.io/badge/LaTeX-latexmk%20%2B%20SyncTeX-008080?logo=latex&logoColor=white)](https://tug.org/texlive/)
-![versão 0.1.0](https://img.shields.io/badge/vers%C3%A3o-0.1.0-6E56CF)
+![versão 0.2.0](https://img.shields.io/badge/vers%C3%A3o-0.2.0-6E56CF)
 
 [Começo rápido](#-começo-rápido) · [Como funciona](#-como-funciona) · [Pacote para o agente](#-o-pacote-para-o-agente) · [Desenvolvimento](#-desenvolvimento) · [Guia para agentes de IA](AGENTS.md)
 
