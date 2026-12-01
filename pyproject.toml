@@ -1,7 +1,7 @@
 [project]
 name = "marga"
 version = "0.2.0"
-description = "Revisão de documentos LaTeX, texto e PDF com comentários ancorados, links entre arquivos e pacotes de instruções para agentes LLM."
+description = "Revisão de documentos LaTeX, PDF, Word, PowerPoint, HTML e texto com comentários ancorados, links entre arquivos e pacotes de instruções para agentes LLM."
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [

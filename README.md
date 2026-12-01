@@ -4,7 +4,7 @@
 
 **Revise documentos como quem revisa um pull request e entregue as correções a um agente de IA.**
 
-Marque trechos no fonte LaTeX ou direto no PDF, comente, ligue trechos entre arquivos e exporte a rodada num pacote que o agente entende.<br>
+Marque trechos no fonte LaTeX, no PDF, em Word, PowerPoint ou HTML, comente, ligue trechos entre arquivos e exporte a rodada num pacote que o agente entende.<br>
 O agente edita os arquivos; o Marga registra a nova versão, reposiciona os comentários e mostra o diff.
 
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-3776AB?logo=python&logoColor=white)](pyproject.toml)
